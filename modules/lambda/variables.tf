@@ -10,12 +10,6 @@ variable "policy_name" {
   default     = null
 }
 
-variable "dynamodb_arn" {
-  description = "DynamoDB table ARN"
-  type        = string
-  default     = null
-}
-
 variable "function_name" {
   description = "Lambda function name"
   type        = string
