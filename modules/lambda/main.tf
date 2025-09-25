@@ -1,5 +1,5 @@
 resource "aws_iam_role" "lambda_exec" {
-  name = var.role_name
+  name = local.effective_role_name
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -13,8 +13,9 @@ resource "aws_iam_role" "lambda_exec" {
 }
 
 resource "aws_iam_role_policy" "lambda_dynamodb_access" {
-  name = var.policy_name
-  role = aws_iam_role.lambda_exec.id
+  count = var.dynamodb_arn != null ? 1 : 0
+  name  = local.effective_policy_name
+  role  = aws_iam_role.lambda_exec.id
   policy = jsonencode({
     Version = "2012-10-17",
     Statement = [
