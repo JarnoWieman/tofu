@@ -1,11 +1,5 @@
 provider "aws" { region = "us-east-1" }
 
-resource "aws_instance" "example" {
-  ami           = "ami-08982f1c5bf93d976" # Amazon Linux 2023 AMI 2023.8.20250915.0 x86_64 HVM kernel-6.1
-  instance_type = "t2.micro"
-  tags          = { Name = "OpenTofu-Instance" }
-}
-
 # IAM role for Lambda
 resource "aws_iam_role" "lambda_exec" {
   name = "lambda_exec_role"
@@ -28,7 +22,7 @@ resource "aws_iam_role_policy_attachment" "lambda_basic_execution" {
 }
 
 # Lambda function (Python example)
-resource "aws_lambda_function" "example" {
+resource "aws_lambda_function" "example_lambda" {
   function_name    = "example_lambda"
   role             = aws_iam_role.lambda_exec.arn
   handler          = "lambda_function.lambda_handler"
@@ -40,4 +34,108 @@ resource "aws_lambda_function" "example" {
       EXAMPLE_ENV = "hello"
     }
   }
+}
+
+# API Gateway REST API
+resource "aws_api_gateway_rest_api" "lambda_api" {
+  name        = "lambda_api"
+  description = "API Gateway for Lambda function"
+}
+
+# API Gateway Resource (root resource)
+resource "aws_api_gateway_resource" "lambda_resource" {
+  rest_api_id = aws_api_gateway_rest_api.lambda_api.id
+  parent_id   = aws_api_gateway_rest_api.lambda_api.root_resource_id
+  path_part   = "lambda"
+}
+
+# API Gateway Method
+resource "aws_api_gateway_method" "lambda_method" {
+  rest_api_id   = aws_api_gateway_rest_api.lambda_api.id
+  resource_id   = aws_api_gateway_resource.lambda_resource.id
+  http_method   = "GET"
+  authorization = "NONE"
+}
+
+# CORS: OPTIONS method for /lambda
+resource "aws_api_gateway_method" "lambda_options" {
+  rest_api_id   = aws_api_gateway_rest_api.lambda_api.id
+  resource_id   = aws_api_gateway_resource.lambda_resource.id
+  http_method   = "OPTIONS"
+  authorization = "NONE"
+}
+
+resource "aws_api_gateway_integration" "lambda_options_integration" {
+  rest_api_id             = aws_api_gateway_rest_api.lambda_api.id
+  resource_id             = aws_api_gateway_resource.lambda_resource.id
+  http_method             = aws_api_gateway_method.lambda_options.http_method
+  type                    = "MOCK"
+  request_templates = {
+    "application/json" = "{\"statusCode\": 200}"
+  }
+  integration_http_method = "OPTIONS"
+}
+
+resource "aws_api_gateway_method_response" "lambda_options_response" {
+  rest_api_id = aws_api_gateway_rest_api.lambda_api.id
+  resource_id = aws_api_gateway_resource.lambda_resource.id
+  http_method = aws_api_gateway_method.lambda_options.http_method
+  status_code = "200"
+  response_models = {
+    "application/json" = "Empty"
+  }
+  response_parameters = {
+    "method.response.header.Access-Control-Allow-Headers" = true
+    "method.response.header.Access-Control-Allow-Methods" = true
+    "method.response.header.Access-Control-Allow-Origin"  = true
+  }
+}
+
+resource "aws_api_gateway_integration_response" "lambda_options_integration_response" {
+  rest_api_id = aws_api_gateway_rest_api.lambda_api.id
+  resource_id = aws_api_gateway_resource.lambda_resource.id
+  http_method = aws_api_gateway_method.lambda_options.http_method
+  status_code = aws_api_gateway_method_response.lambda_options_response.status_code
+  response_templates = {
+    "application/json" = ""
+  }
+  response_parameters = {
+    "method.response.header.Access-Control-Allow-Headers" = "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+    "method.response.header.Access-Control-Allow-Methods" = "'GET,OPTIONS'"
+    "method.response.header.Access-Control-Allow-Origin"  = "'*'"
+  }
+}
+
+# API Gateway Integration
+resource "aws_api_gateway_integration" "lambda_integration" {
+  rest_api_id             = aws_api_gateway_rest_api.lambda_api.id
+  resource_id             = aws_api_gateway_resource.lambda_resource.id
+  http_method             = aws_api_gateway_method.lambda_method.http_method
+  integration_http_method = "POST"
+  type                    = "AWS_PROXY"
+  uri                     = aws_lambda_function.example_lambda.invoke_arn
+}
+
+# Lambda Permission for API Gateway
+resource "aws_lambda_permission" "apigw_lambda" {
+  statement_id  = "AllowAPIGatewayInvoke"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.example_lambda.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_api_gateway_rest_api.lambda_api.execution_arn}/*/*"
+}
+
+# API Gateway Deployment
+resource "aws_api_gateway_deployment" "lambda_deployment" {
+  depends_on  = [aws_api_gateway_integration.lambda_integration]
+  rest_api_id = aws_api_gateway_rest_api.lambda_api.id
+}
+
+# Note: If you add new methods/resources, force a new deployment by adding a trigger or changing the depends_on list.
+
+# API Gateway Stage
+resource "aws_api_gateway_stage" "lambda_stage" {
+  rest_api_id   = aws_api_gateway_rest_api.lambda_api.id
+  deployment_id = aws_api_gateway_deployment.lambda_deployment.id
+  stage_name    = "prod"
 }
