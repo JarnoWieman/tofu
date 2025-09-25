@@ -1,5 +1,24 @@
 provider "aws" { region = "us-east-1" }
 
+resource "aws_dynamodb_table" "example" {
+  name         = "example-table"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "PK"
+  range_key    = "SK"
+  attribute {
+    name = "PK"
+    type = "S"
+  }
+  attribute {
+    name = "SK"
+    type = "S"
+  }
+  tags = {
+    Environment = "dev"
+    Name        = "example-table"
+  }
+}
+
 # IAM role for Lambda
 resource "aws_iam_role" "lambda_exec" {
   name = "lambda_exec_role"
@@ -12,6 +31,25 @@ resource "aws_iam_role" "lambda_exec" {
         Service = "lambda.amazonaws.com"
       }
     }]
+  })
+}
+
+# Inline policy for DynamoDB access
+resource "aws_iam_role_policy" "lambda_dynamodb_access" {
+  name = "lambda_dynamodb_access"
+  role = aws_iam_role.lambda_exec.id
+  policy = jsonencode({
+    Version = "2012-10-17",
+    Statement = [
+      {
+        Effect = "Allow",
+        Action = [
+          "dynamodb:PutItem",
+          "dynamodb:GetItem"
+        ],
+        Resource = aws_dynamodb_table.example.arn
+      }
+    ]
   })
 }
 
@@ -32,6 +70,7 @@ resource "aws_lambda_function" "example_lambda" {
   environment {
     variables = {
       EXAMPLE_ENV = "hello"
+      TABLE_NAME  = aws_dynamodb_table.example.name
     }
   }
 }
@@ -66,10 +105,10 @@ resource "aws_api_gateway_method" "lambda_options" {
 }
 
 resource "aws_api_gateway_integration" "lambda_options_integration" {
-  rest_api_id             = aws_api_gateway_rest_api.lambda_api.id
-  resource_id             = aws_api_gateway_resource.lambda_resource.id
-  http_method             = aws_api_gateway_method.lambda_options.http_method
-  type                    = "MOCK"
+  rest_api_id = aws_api_gateway_rest_api.lambda_api.id
+  resource_id = aws_api_gateway_resource.lambda_resource.id
+  http_method = aws_api_gateway_method.lambda_options.http_method
+  type        = "MOCK"
   request_templates = {
     "application/json" = "{\"statusCode\": 200}"
   }
